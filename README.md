@@ -1,53 +1,401 @@
-# Degpt Flow — 1.2.0
+<div align="center">
 
-A lightweight, dependency-free Chrome Manifest V3 side-panel extension. ChatGPT plans a project; DeepSeek implements it. Generated text files are validated and packaged as a ZIP with its own project directory.
+<img src="./icons/128.png" width="100" alt="Degpt Flow Logo"/>
 
-## Install (Chrome 116+)
+# DEGPT FLOW
 
-1. Extract the downloaded extension ZIP.
-2. Visit `chrome://extensions` in desktop Chrome.
-3. Enable **Developer mode** (top-right).
-4. Select **Load unpacked**, then select the extracted **Degpt-Flow** folder containing `manifest.json`.
-5. Pin Degpt Flow from the puzzle-piece menu. Click its icon to open the side panel.
-6. Sign into chatgpt.com and chat.deepseek.com normally.
+### One Idea. Two AI Minds. One Complete Project.
 
-## Workflow
+**A browser-native AI orchestration extension that transforms your ideas into downloadable software projects.**
 
-- Enter a project name, description and preferred technology.
-- Start flow. ChatGPT opens in a new tab and receives the architecture prompt.
-- Review and edit the plan if enabled, then send to DeepSeek. Disable review if you want the automatic handoff.
-- Leave the AI tabs open. The extension waits for the explicit completion marker and stable text.
-- Open **Project**, inspect or edit files, and download the complete ZIP. To refine an existing project, enter the requested changes and enable **Update existing project**. The previous files are preserved until the replacement parses successfully.
-- **Activity** shows stage events. The local workspace persists when the panel closes.
+![Version](https://img.shields.io/badge/Version-1.3.0-D5F484?style=for-the-badge)
+![Status](https://img.shields.io/badge/Status-Experimental-orange?style=for-the-badge)
+![Manifest](https://img.shields.io/badge/Manifest-V3-blue?style=for-the-badge)
+![API](https://img.shields.io/badge/API_Keys-Not_Required-success?style=for-the-badge)
 
-## Recovery
+[Overview](#-overview) •
+[Features](#-features) •
+[Installation](#-installation) •
+[Architecture](#-architecture) •
+[Usage](#-usage)
 
-If a site has changed its layout, requires authentication, blocks automation, or fails to produce the marker, use **Recovery options** or wait for the paused state. In v1.2, click **Choose message box**, then click the chat input on the AI page; the extension fills it and tries to send. **Retry this tab** repeats automatic detection without opening another chat. **Manual send + watch** copies the prompt and watches for a new response while you paste and send it yourself. **Capture latest reply** retrieves the latest detected completed assistant response; confirm it belongs to your current task. If automatic Send detection fails after typing, press Enter or click Send yourself. **Copy prompt** copies the exact prompt for the active stage. Submit it manually, copy the complete reply, then paste it into the extension and choose **Use response**. The project parser accepts the file markers requested by the build prompt or JSON in this format:
+</div>
 
-```json
-{"files":[{"path":"index.html","content":"<!doctype html><title>Hello</title>"}]}
+---
+
+## ⚡ Overview
+
+**Degpt Flow** is a browser extension that connects multiple AI platforms into a unified software development workflow.
+
+Instead of manually switching between AI websites, engineering prompts, copying responses, and organizing generated code, Degpt Flow coordinates the process from a single browser side panel.
+
+It combines the planning capabilities of **ChatGPT** with the code generation capabilities of **DeepSeek**.
+
+| Platform | Responsibility |
+| :--- | :--- |
+| ChatGPT | Software architecture and prompt engineering |
+| DeepSeek | Code generation and implementation |
+| Degpt Flow | Browser automation, workflow orchestration and project packaging |
+
+No separate API keys. No backend infrastructure. No external JavaScript dependencies.
+
+---
+
+## 🔄 How It Works
+
+```mermaid
+flowchart TD
+    A[Your Project Idea] --> B[ChatGPT]
+    B --> C[Technical Implementation Brief]
+    C --> D{Review Required?}
+    D -->|Yes| E[Review and Edit]
+    D -->|No| F[DeepSeek]
+    E --> F
+    F --> G[Code Generation]
+    G --> H[File Extraction]
+    H --> I[Project Workspace]
+    I --> J[Download ZIP]
+
+    classDef green fill:#203b31,stroke:#93d3b0,color:#ffffff
+    classDef blue fill:#222f49,stroke:#a1b6ff,color:#ffffff
+    classDef lime fill:#d5f484,stroke:#a0bd58,color:#171312
+
+    class B green
+    class F blue
+    class J lime
 ```
 
-If the response is truncated, ask the AI for a compact but complete file package, then paste that response. Retry uses a fresh tab and may consume additional usage. Stop cancels extension tracking, not generation on the provider's website. Stop generation directly on the website if necessary.
+Degpt Flow acts as the bridge between both AI platforms, reducing repetitive manual interactions throughout the development process.
 
-## Privacy & limitations
+---
 
-- No API key, no backend, no analytics, no external library. The extension uses your signed-in website sessions.
-- Your project details go to ChatGPT and DeepSeek; revisions also send your existing source to DeepSeek. Do not include secrets.
-- Files and state are stored in local extension storage. Reset removes the local workspace, not AI chats or existing downloads.
-- Browser automation is best-effort, not an official provider integration. Site changes, rate limits, authentication, and applicable provider terms still apply. No bypasses are implemented.
-- Text projects only, 500 files / 20 MB. No binary assets or automatic execution/testing of generated project code.
-- ZIP uses the standard uncompressed STORE method for dependency-free portability.
-- The extension does not independently verify that AI-generated code is correct. Inspect it before running it.
+## 🚀 Features
 
-## Verification
+### AI Orchestration
 
-JavaScript syntax, the project parser, ZIP integrity, the updated composer/send detection with simulated DOM objects, and the background workflow with mocked Chrome APIs were checked. A live browser integration test could not be completed in the development environment. Automatic selectors must be validated on the real providers.
+- Two-stage AI development pipeline.
+- Automatic prompt generation.
+- Automatic transfer between ChatGPT and DeepSeek.
+- Optional architecture review.
+- Customizable technology stack.
+- Automatic handoff when review is not required.
 
-## v1.2 prompt length and navigation fixes
+### Browser Automation
 
-The Flow form has separate total input character limits for ChatGPT and DeepSeek (0 means unlimited; otherwise 300–1,000,000). The initial architect instructions are compact and request a brief sized for the DeepSeek budget. The final cap includes the file packaging instructions and any current source on a revision. If the generated brief would exceed the DeepSeek limit, review is required even when normal review is disabled; edit the brief or increase its cap. Nothing is silently truncated.
+- Automatic browser tab management.
+- Intelligent message box detection.
+- Automated prompt insertion.
+- Response monitoring.
+- Unique response completion markers.
+- Navigation-aware workflow recovery.
+- Protection against automatic duplicate submissions.
 
-ChatGPT’s pending-home-input is treated as a temporary editor: the extension first waits for its hydrated composer. The flow checkpoints before clicking Send and reconnects to the current chat after navigation, without automatically re-sending. If Send is unconfirmed, the flow pauses. Use Reconnect / watch reply after manually sending, or Capture latest reply.
+### Project Management
 
-Validated with mocked Chrome APIs and parser/ZIP tests. Live Brave/Chrome provider pages still require user testing; browser website changes may require manual recovery.
+- Automatic file extraction.
+- Nested project folder organization.
+- Built-in source code editor.
+- Individual file copying.
+- Complete project ZIP export.
+- Persistent local workspace.
+- Existing project revision support.
+
+### Workflow Controls
+
+- Customizable prompt character limits.
+- Real-time activity logs.
+- Stop and retry controls.
+- Manual message box selection.
+- Manual response capture.
+- Recovery options for interrupted workflows.
+
+---
+
+## 🎛️ Prompt Customization
+
+Degpt Flow provides independent character budgets for both AI platforms.
+
+| Setting | Recommended Value |
+| :--- | :--- |
+| ChatGPT Input | 500 Characters |
+| DeepSeek Input | 2,000 Characters |
+| Unlimited Mode | 0 |
+
+Users can customize both limits according to their project requirements.
+
+If the generated implementation brief exceeds the configured DeepSeek budget, Degpt Flow requests a review instead of silently truncating the prompt.
+
+---
+
+## 📦 Installation
+
+### Supported Browsers
+
+![Google Chrome](https://img.shields.io/badge/Google_Chrome-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)
+![Brave](https://img.shields.io/badge/Brave-FB542B?style=for-the-badge&logo=brave&logoColor=white)
+
+Designed for Chromium-based desktop browsers supporting Manifest V3 and the Side Panel API.
+
+### Step 1 — Download
+
+Download this repository as a ZIP file and extract it.
+
+### Step 2 — Open Extensions
+
+For Google Chrome:
+
+```text
+chrome://extensions
+```
+
+For Brave:
+
+```text
+brave://extensions
+```
+
+### Step 3 — Developer Mode
+
+Enable **Developer mode** on the extensions page.
+
+### Step 4 — Load Extension
+
+Click **Load unpacked** and select the extracted directory containing:
+
+```text
+manifest.json
+```
+
+### Step 5 — Launch
+
+Pin Degpt Flow to your browser toolbar and click its icon to open the side panel.
+
+Make sure you are signed into both:
+
+- https://chatgpt.com
+- https://chat.deepseek.com
+
+---
+
+## 💻 Usage
+
+1. Open the Degpt Flow extension.
+2. Enter your project name.
+3. Describe your project idea.
+4. Select your preferred technology stack.
+5. Configure your prompt character limits.
+6. Click **Start Flow**.
+7. ChatGPT generates the implementation brief.
+8. DeepSeek receives the brief and generates the code.
+9. Inspect the generated files in the project workspace.
+10. Download the complete project as a ZIP archive.
+
+> Enable automatic mode to reduce manual interactions between the two AI platforms.
+
+---
+
+## 📁 Example Generated Project
+
+```text
+orbit-dashboard/
+│
+├── index.html
+│
+├── css/
+│   ├── style.css
+│   └── responsive.css
+│
+├── js/
+│   ├── app.js
+│   ├── components.js
+│   └── storage.js
+│
+└── README.md
+```
+
+The generated project structure depends on your requirements and the AI-generated implementation.
+
+---
+
+## 🛠️ Tech Stack
+
+<div align="center">
+
+![HTML5](https://img.shields.io/badge/HTML5-E34F26?style=for-the-badge&logo=html5&logoColor=white)
+![CSS3](https://img.shields.io/badge/CSS3-1572B6?style=for-the-badge&logo=css3&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)
+
+![Chrome API](https://img.shields.io/badge/Chrome_Extension_API-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)
+![Manifest V3](https://img.shields.io/badge/Manifest-V3-222222?style=for-the-badge)
+![Browser Storage](https://img.shields.io/badge/Browser-Storage-purple?style=for-the-badge)
+
+</div>
+
+### Core Technologies
+
+- JavaScript ES6+
+- HTML5
+- CSS3
+- Chrome Extensions API
+- Manifest V3
+- Service Workers
+- Content Scripts
+- Browser Storage API
+- Side Panel API
+- Custom ZIP Generation
+
+---
+
+## 🏗️ Architecture
+
+```text
+Degpt-Flow/
+│
+├── manifest.json
+├── background.js
+├── bridge.js
+├── core.js
+│
+├── panel.html
+├── panel.css
+├── panel.js
+│
+├── icons/
+│   ├── 16.png
+│   ├── 32.png
+│   ├── 48.png
+│   └── 128.png
+│
+└── README.md
+```
+
+| Component | Responsibility |
+| :--- | :--- |
+| `manifest.json` | Extension configuration and permissions |
+| `background.js` | Workflow orchestration and tab management |
+| `bridge.js` | AI website interaction and response detection |
+| `core.js` | Prompt generation, file parsing, validation and ZIP creation |
+| `panel.html` | Extension interface |
+| `panel.css` | Visual design and layout |
+| `panel.js` | User interaction and workspace management |
+
+---
+
+## 🔐 Privacy
+
+Degpt Flow is designed without a separate backend infrastructure.
+
+- No separate API key storage.
+- No analytics or tracking implemented.
+- Project files are stored locally within the extension.
+- Generated code is not automatically executed.
+- Browser interaction is limited to supported AI platforms.
+- Prompts and project context are transmitted to ChatGPT and DeepSeek through your browser sessions.
+
+Users should never include passwords, private tokens, API credentials, or sensitive information in their project prompts.
+
+---
+
+## 🧩 Troubleshooting
+
+AI website interfaces may change, causing browser automation to require manual intervention.
+
+Degpt Flow includes built-in recovery tools:
+
+| Issue | Recovery Option |
+| :--- | :--- |
+| Message box not detected | Choose message box |
+| Prompt not submitted | Manual send + watch |
+| Response not captured | Capture reply now |
+| Navigation interrupted | Reconnect / watch reply |
+| Unsupported response format | Paste response manually |
+| Character limit exceeded | Edit brief or increase limit |
+
+---
+
+## 📈 Development Roadmap
+
+### Current Implementation
+
+- [x] ChatGPT integration
+- [x] DeepSeek integration
+- [x] Two-stage AI orchestration
+- [x] Project file extraction
+- [x] ZIP generation
+- [x] Custom character limits
+- [x] Built-in source code editor
+- [x] Persistent workspace
+- [x] Activity monitoring
+- [x] Workflow recovery
+- [x] Unique response completion markers
+
+### Planned Improvements
+
+- [ ] Multi-model AI orchestration
+- [ ] Gemini and Claude integration
+- [ ] Automated code review
+- [ ] Iterative bug fixing
+- [ ] GitHub repository integration
+- [ ] Live project preview
+- [ ] Project version history
+- [ ] Local directory synchronization
+- [ ] Improved cross-browser compatibility
+- [ ] Full end-to-end integration testing
+
+---
+
+## ⚠️ Development Status
+
+Degpt Flow is currently an experimental project under active development.
+
+Core workflow logic, file parsing, ZIP generation, character budgets, and simulated response capture have been tested. Live browser automation may require manual recovery as AI platforms update their interfaces.
+
+Generated source code should always be reviewed and tested before execution.
+
+Degpt Flow respects the usage limits and applicable terms of the connected AI platforms.
+
+---
+
+## 🤝 Contributing
+
+Contributions, feature suggestions, and bug reports are welcome.
+
+If you encounter an issue, please include:
+
+- Browser version.
+- Extension version.
+- Relevant activity logs.
+- Steps to reproduce the issue.
+
+Remove sensitive information before submitting public reports.
+
+---
+
+## 👨‍💻 Developer
+
+<div align="center">
+
+### Ritik Sharma
+
+**Building tools that transform ideas into reality.**
+
+[![GitHub](https://img.shields.io/badge/GitHub-rxt1k-181717?style=for-the-badge&logo=github)](https://github.com/rxt1k)
+
+</div>
+
+---
+
+<div align="center">
+
+### Imagine it. Architect it. Build it.
+
+**DEGPT FLOW**
+
+If you find this project interesting, consider giving it a ⭐
+
+<sub>
+Degpt Flow is an independent project and is not officially affiliated
+with OpenAI, DeepSeek, Google, or Brave.
+</sub>
+
+</div>
