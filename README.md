@@ -1,6 +1,8 @@
 <div align="center"><img src="./icons/128.png" alt="Degpt Flow logo" width="92">Degpt Flow
 One idea. Two AI minds. One complete project.
 
+    
+
 A browser-native AI development workflow that connects ChatGPT and DeepSeek,
 turning your ideas into structured, downloadable code projects.
 
