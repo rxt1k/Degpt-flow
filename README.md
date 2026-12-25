@@ -1,4 +1,6 @@
-<div align="center"><img src="./icons/128.png" alt="Degpt Flow logo" width="92">Degpt Flow
+<div align="center"><img src="./icons/128.png" alt="Degpt Flow logo" width="92">
+    
+    Degpt Flow
 One idea. Two AI minds. One complete project.
 
     
