@@ -7,9 +7,13 @@ async function send(kind,extra={}){const result=await chrome.runtime.sendMessage
 async function act(kind,extra={}){if(busy)return;busy=true;try{const next=await send(kind,extra);if(next)render(next);}catch(e){toast(e.message);}finally{busy=false;}}
 function navigate(next){view=next;document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===next));for(const id of ['run','files','activity'])show('view-'+id,id===next);if(s&&next==='files')renderFiles();}
 function setStep(id,state,label){const el=$('step-'+id);el.classList.toggle('active',state==='active');el.classList.toggle('complete',state==='complete');el.querySelector('.step-state').textContent=label;}
+function valueLimit(id){const el=$(id),n=Number(el.value);if(!el.value||!Number.isInteger(n)||n<0||(n>0&&n<300)||n>1000000)throw Error('Enter 0 (unlimited) or a character limit from 300 to 1,000,000.');return n;}
+function limitsFromForm(){return {plan:valueLimit('plan-limit'),build:valueLimit('build-limit')};}
+function previewBudget(){try{const config=limitsFromForm(),n=C.planPrompt($('idea').value.trim(),$('project-name').value.trim()||'Untitled project',$('stack').value,$('revision').checked,config).length;const el=$('budget-preview');el.textContent='ChatGPT: '+n+' / '+(config.plan||'unlimited')+' characters';el.classList.toggle('over-budget',!!config.plan&&n>config.plan);}catch(e){$('budget-preview').textContent=e.message;$('budget-preview').classList.add('over-budget');}}
+function reviewBudget(){try{const cap=valueLimit('review-limit'),n=C.buildPrompt($('plan-edit').value.trim(),s?.baseFiles).length,over=!!cap&&n>cap;$('review-count').textContent='DeepSeek: '+n+' / '+(cap||'unlimited')+' characters'+(over?' — shorten brief or raise the limit.':'');$('review-count').classList.toggle('over-budget',over);$('approve').disabled=over;}catch(e){$('review-count').textContent=e.message;$('approve').disabled=true;}}
 function render(next){
   s=next;
-  if(initial){$('project-name').value=s.name||'';$('idea').value=s.idea||'';$('stack').value=s.stack||'Any / AI decides';$('review').checked=s.review!==false;initial=false;}
+  if(initial){$('project-name').value=s.name||'';$('idea').value=s.idea||'';$('stack').value=s.stack||'Any / AI decides';$('review').checked=s.review!==false;const config=C.limits(s.limits);$('plan-limit').value=config.plan;$('build-limit').value=config.build;initial=false;}
   $('char-count').textContent=$('idea').value.length.toLocaleString()+' chars';
   const ongoing=['opening','running','review'].includes(s.status);
   $('start').disabled=ongoing;$('start').querySelector('span').textContent=ongoing?'Flow in progress':'Start flow';
@@ -20,7 +24,7 @@ function render(next){
   setStep('plan',planDone?'complete':s.stage==='plan'&&ongoing?'active':'',planDone?'Done':s.stage==='plan'&&ongoing?'Working':s.stage==='plan'&&s.status==='paused'?'Paused':'Ready');
   setStep('build',buildDone?'complete':s.stage==='build'&&ongoing?'active':'',buildDone?'Done':s.stage==='build'&&ongoing?'Working':s.stage==='build'&&s.status==='paused'?'Paused':'Waiting');
   setStep('done',buildDone?'complete':'',buildDone?'Ready':'Waiting');
-  if(s.status==='review'&&s.plan!==lastPlan){$('plan-edit').value=s.plan;lastPlan=s.plan;}
+  if(s.status==='review'&&s.plan!==lastPlan){$('plan-edit').value=s.plan;$('review-limit').value=C.limits(s.limits).build;lastPlan=s.plan;}if(s.status==='review')reviewBudget();previewBudget();
   $('error').textContent=s.error||'';
   $('done-note').textContent=s.files.length+' files are ready to inspect and download.';
   $('file-count').textContent=s.files.length;
@@ -46,17 +50,18 @@ function renderLogs(){const list=$('log-list');list.replaceChildren();if(!s.logs
 async function copy(text){try{await navigator.clipboard.writeText(text);toast('Copied to clipboard.');}catch{toast('Clipboard unavailable. Select and copy the text manually.');}}
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
 document.querySelectorAll('[data-focus]').forEach(b=>b.onclick=()=>act('focus',{stage:b.dataset.focus}));
-$('idea').addEventListener('input',()=>{$('char-count').textContent=$('idea').value.length.toLocaleString()+' chars';});
+$('idea').addEventListener('input',()=>{$('char-count').textContent=$('idea').value.length.toLocaleString()+' chars';previewBudget();});for(const id of ['project-name','stack','plan-limit','build-limit','revision'])$(id).addEventListener('input',previewBudget);for(const id of ['plan-edit','review-limit'])$(id).addEventListener('input',reviewBudget);
 $('example').onclick=()=>{$('project-name').value='Orbit Dashboard';$('idea').value='Build a responsive personal productivity dashboard with tasks, a Pomodoro timer, a weekly calendar, and local storage. Use a polished dark UI, accessible keyboard navigation and subtle animations. Provide the complete project and README.';$('stack').value='HTML / CSS / JavaScript';$('idea').dispatchEvent(new Event('input'));};
-$('start-form').onsubmit=e=>{e.preventDefault();if(s?.files.length&&!$('revision').checked&&!confirm('Starting a new project replaces the current local project. Continue?'))return;lastPlan='';selected='';show('editor',false);act('start',{name:$('project-name').value,idea:$('idea').value,stack:$('stack').value,review:$('review').checked,revision:$('revision').checked});};
-$('approve').onclick=()=>act('approve',{plan:$('plan-edit').value});
+$('start-form').onsubmit=e=>{e.preventDefault();if(s?.files.length&&!$('revision').checked&&!confirm('Starting a new project replaces the current local project. Continue?'))return;lastPlan='';selected='';show('editor',false);try{act('start',{name:$('project-name').value,idea:$('idea').value,stack:$('stack').value,review:$('review').checked,revision:$('revision').checked,limits:limitsFromForm()});}catch(e){toast(e.message);}};
+$('approve').onclick=()=>{try{act('approve',{plan:$('plan-edit').value,buildLimit:valueLimit('review-limit')});}catch(e){toast(e.message);}};
 $('stop').onclick=()=>act('stop');$('recover-active').onclick=()=>act('stop');
 $('retry').onclick=()=>act('retry');
 $('retry-same').onclick=()=>act('resume',{mode:'auto'});
 $('pick-input').onclick=()=>act('resume',{mode:'pick'});
-$('manual-watch').onclick=async()=>{await copy(s.stage==='plan'?C.planPrompt(s.idea,s.name,s.stack,s.revision):C.buildPrompt(s.plan,s.baseFiles));await act('resume',{mode:'watch'});};
+$('manual-watch').onclick=async()=>{await copy(C.promptFor(s));await act('resume',{mode:'watch'});};
+$('reconnect-watch').onclick=()=>act('resume',{mode:'recover'});
 $('capture-reply').onclick=()=>act('capture');
-$('copy-prompt').onclick=()=>copy(s.stage==='plan'?C.planPrompt(s.idea,s.name,s.stack,s.revision):C.buildPrompt(s.plan,s.baseFiles));
+$('copy-prompt').onclick=()=>copy(C.promptFor(s));
 $('submit-manual').onclick=async()=>{await act('manual',{text:$('manual').value});if(s.status!=='paused')$('manual').value='';};
 $('to-files').onclick=()=>navigate('files');
 $('search').oninput=renderFiles;

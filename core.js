@@ -31,12 +31,18 @@ function parseProject(raw){
   let clean=raw.trim().replace(/^\`\`\`(?:json)?\s*/i,'').replace(/\s*\`\`\`$/,'');
   try { const data=JSON.parse(clean); return validateFiles(Array.isArray(data)?data:data.files); } catch(e){throw Error('No complete file package found. '+e.message);}
 }
-function planPrompt(idea, name, stack, revision){
-  return 'You are the software architect for Degpt Flow. Produce a detailed implementation brief addressed to a coding AI, not code. Include concrete requirements, architecture, file tree, UI/UX, edge cases, security, testing and acceptance criteria. Keep the scope feasible for one generated text project; no external binary assets unless clearly optional. End on a separate line with '+PLAN+'.\n\nProject: '+name+'\nStack preference: '+stack+'\nIdea / requirements:\n'+idea+(revision?'\nThis is a revision of an existing project; preserve working features.':'');
+const DEFAULT_LIMITS={plan:1000,build:2000};
+function limits(value){const valid=n=>typeof n==='number'&&Number.isInteger(n)&&(n===0||(n>=300&&n<=1000000));return {plan:valid(value?.plan)?value.plan:DEFAULT_LIMITS.plan,build:valid(value?.build)?value.build:DEFAULT_LIMITS.build};}
+function buildPrompt(plan,currentFiles){
+  return 'Build a complete runnable project with README, no omitted code. Use one five-backtick text fence. For each file output:\n<<<FILE: path>>>\ncode\n<<<END_FILE>>>\nRepeat for all files. End with '+END+'. Relative paths only.\n\n'+plan+(currentFiles?.length?'\n\nCurrent files (return full updated project):\n'+currentFiles.map(f=>'<<<FILE: '+f.path+'>>>\n'+f.content+'\n<<<END_FILE>>>').join('\n'):'');
 }
-function buildPrompt(plan, currentFiles){
-  return 'Implement the following project specification. Return the complete runnable project, not an explanation. Provide all required text files, with no placeholders or omitted code. Include a README with run instructions and honestly state limitations. Wrap the entire response in ONE five-backtick plaintext Markdown fence so literal source survives rendering. Within it output EACH file using exactly these standalone delimiters (no separate Markdown fencing around file bodies):\n<<<FILE: relative/path.ext>>>\nactual source code\n<<<END_FILE>>>\nRepeat for every file. Finish on its own line with '+END+'. Do not emit '+END+' before the last complete file. If output is limited, prioritize a smaller working implementation. Never use absolute paths or binary data.\n\nSPECIFICATION:\n'+plan+(currentFiles?.length?'\n\nCURRENT PROJECT (return entire updated project):\n'+currentFiles.map(f=>'<<<FILE: '+f.path+'>>>\n'+f.content+'\n<<<END_FILE>>>').join('\n'):'');
+function planPrompt(idea,name,stack,revision,config){
+  const cap=limits(config).build;
+  const target=cap?Math.max(80,cap-buildPrompt('',[]).length):0;
+  return 'Write a coding brief'+(target?' in at most '+target+' characters':'')+' (requirements, UI, files, tests; no code). End with '+PLAN+'.\nProject: '+name+' | '+stack+'\n'+idea+(revision?'\nPreserve existing features.':'');
 }
+function promptFor(s){return s.stage==='plan'?planPrompt(s.idea,s.name,s.stack,s.revision,s.limits):buildPrompt(s.plan,s.baseFiles);}
+function checkLength(prompt,cap,label){if(cap&&prompt.length>cap)throw Error(label+' is '+prompt.length+' characters; your limit is '+cap+'. Shorten it or increase the limit. No text was truncated.');return prompt;}
 const table=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
 function crc32(bytes){let c=0xffffffff;for(const b of bytes)c=table[(c^b)&255]^(c>>>8);return(c^0xffffffff)>>>0;}
 function zipBytes(files, folder){
@@ -52,5 +58,5 @@ function zipBytes(files, folder){
   const [e,v]=header(22);v.setUint32(0,0x06054b50,true);v.setUint16(8,files.length,true);v.setUint16(10,files.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);
   return new Blob([...parts,...central,e],{type:'application/zip'});
 }
-root.FlowCore={slug,safePath,validateFiles,parseProject,planPrompt,buildPrompt,zipBytes,PLAN,END};
+root.FlowCore={slug,safePath,validateFiles,parseProject,planPrompt,buildPrompt,zipBytes,PLAN,END,DEFAULT_LIMITS,limits,promptFor,checkLength};
 })(globalThis);

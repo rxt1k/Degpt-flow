@@ -34,6 +34,7 @@ const editSelector='textarea,input:not([type]),input[type="text"],[contenteditab
 function inputScore(e){
   if(!editable(e))return -1;
   const meta=attrs(e);
+  if(site==='plan'&&e.id==='pending-home-input')return -1;
   const known=/prompt-textarea|chat-input|composer-input|composer-textarea/i.test(meta);
   if(!known&&(/search|filter|rename|password|e-mail|email|one.time|verification|coupon/i.test(meta)||e.closest('nav,aside,[role="search"],[role="dialog"]')))return -1;
   let score=0;
@@ -66,6 +67,21 @@ function sendButton(input){
   }
   const generic=all('button[type="submit"],[role="button"].ds-icon-button--primary,.ds-icon-button--primary,#composer-submit-button').filter(b=>enabled(b)&&near(input,b)&&!/stop|voice|search|upload|feedback|share|log in|sign in/i.test(attrs(b)));
   return generic.length===1?generic[0]:null;
+}
+function userNodes(){return all(site==='plan'?'[data-message-author-role="user"],[data-role="user"]':'[data-message-author-role="user"],[data-role="user"],.fbb737a4').filter(visible);}
+function matchingUser(prompt){const target=normalized(prompt);return userNodes().findLast(n=>{const text=normalized(n.innerText||n.textContent||'');return text===target||(target.length>100&&text.includes(target.slice(0,90))&&text.includes(target.slice(-90)));});}
+function followingReplies(user){return nodes().filter(n=>user&&(user.compareDocumentPosition(n)&4));}
+async function readyComposer(j){
+  if(site==='plan'){
+    // ChatGPT initially renders a temporary home textarea while its actual editor mounts.
+    // Focus it to trigger hydration, but never insert into this ephemeral element.
+    const pending=first(['#pending-home-input']);if(pending){pending.focus();await notify(j,'progress',{text:'Temporary home input detected. Waiting for the real ChatGPT editor…'});}
+  }
+  const real=await waitFor(composer,j,18000);
+  if(real||j.canceled)return real;
+  const pending=site==='plan'?first(['#pending-home-input']):null;
+  if(pending&&editable(pending)){await notify(j,'progress',{text:'Only the home input is available. Trying it with navigation-aware submission tracking.'});return pending;}
+  return null;
 }
 function describe(e){return e?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.getAttribute('role')?' [role='+e.getAttribute('role')+']':''):'none';}
 function diagnostic(){
@@ -138,50 +154,60 @@ async function run(j){
   try{
     const model=site==='plan'?'ChatGPT':'DeepSeek';
     const baseline=snapshot();
-    if(j.mode==='watch'){
-      await notify(j,'progress',{text:'Watching for a new '+model+' reply. Paste the copied prompt into the chat, then send it yourself.'});
+    let confirmed=false;
+    const hasReply=()=>nodes().some(n=>!baseline.has(n)||baseline.get(n)!==read(n));
+    const submitted=()=>!!matchingUser(j.prompt)||!!stopButton()||hasReply();
+    if(j.mode==='watch'||j.mode==='recover'){
+      await notify(j,'progress',{phase:'watching',text:j.mode==='recover'?'Watching the existing conversation without re-sending.':'Watching for a new '+model+' reply. Paste and send the copied prompt.'});
+      if(j.mode==='recover'){confirmed=!!matchingUser(j.prompt);}
     }else{
-      const input=j.mode==='pick'?await chooseInput(j):await waitFor(composer,j,15000);
+      let input=j.mode==='pick'?await chooseInput(j):await readyComposer(j);
       if(j.canceled)return;
-      if(!input)throw Error((j.mode==='pick'?'No message box was selected. ':'Message box not detected. ')+diagnostic());
+      if(j.mode==='pick'&&input?.id==='pending-home-input'){input.focus();input=await readyComposer(j);}
+      if(!input)throw Error('Real message box not detected. '+diagnostic());
       if(stopButton())throw Error('The page is already generating. Wait before retrying.');
       await notify(j,'progress',{text:'Found '+model+' editor: '+describe(input)});
       const existing=normalized(textOf(input));
       if(existing&&existing!==normalized(j.prompt))throw Error('Composer already contains a different draft. Clear it before retrying.');
       if(!existing)type(input,j.prompt);
-      const filled=await waitFor(()=>normalized(textOf(input))===normalized(j.prompt),j,3500);
+      // React may replace the editor after first focus/typing. Reacquire it.
+      const filled=await waitFor(()=>{const current=input.isConnected?input:composer();if(!current)return null;input=current;return normalized(textOf(input))===normalized(j.prompt)?input:null;},j,5000);
       if(j.canceled)return;
-      if(!filled)throw Error('The editor did not accept the full prompt. Use manual send; the extension can still capture the reply.');
-      await notify(j,'progress',{text:'Prompt entered and verified ('+j.prompt.length+' characters).'});
-      const button=await waitFor(()=>sendButton(input),j,6000);
+      if(!filled)throw Error('The live editor did not retain the prompt. Use Choose message box or manual send.');
+      await notify(j,'progress',{text:'Prompt entered ('+j.prompt.length+' characters).'});
+      const button=await waitFor(()=>sendButton(input),j,8000);
       if(j.canceled)return;
-      if(button){button.click();await notify(j,'progress',{text:'Send clicked. Waiting for '+model+' to confirm submission.'});}
-      else{
-        // Safe fallback: leave the verified prompt in place and let the user send.
-        await notify(j,'progress',{text:'Send control not recognized. Click Send or press Enter in the AI tab; Degpt Flow is watching.'});
-      }
+      // Persist a checkpoint before the click; navigation can destroy this script instantly.
+      await notify(j,'progress',{phase:button?'sending':'watching',text:button?'Submitting prompt to '+model+'…':'Send control not recognized. Click Send in the AI tab; watching for the reply.'});
       if(button){
-        const accepted=await waitFor(()=>!normalized(textOf(input))||stopButton()||nodes().some(n=>!baseline.has(n)),j,8000);
+        button.click();
+        const accepted=await waitFor(()=>submitted()||!input.isConnected||!normalized(textOf(input)),j,20000);
         if(j.canceled)return;
-        await notify(j,'progress',{text:accepted?'Submission detected. Watching for reply.':'Submission not confirmed. Check the AI tab and click Send if the prompt is still there.'});
+        if(accepted){confirmed=submitted();await notify(j,'progress',{phase:'watching',text:confirmed?'Submission confirmed. Watching for reply.':'Editor changed or cleared. Watching the conversation; no duplicate submission.'});}
+        else{throw Error('Send did not submit the prompt. It is still in the editor. Click Send yourself, then use “Reconnect / watch reply”.');}
       }
     }
-    let previous='',lastChange=Date.now(),changed=false;
+    let previous='',lastChange=Date.now(),changed=false,sawStop=false;
     const end=Date.now()+14*60000;
     while(Date.now()<end&&!j.canceled){
-      await sleep(900);if(j.canceled)return;
-      const candidates=nodes().map(n=>({n,t:read(n)})).filter(({n,t})=>t&&(!baseline.has(n)||baseline.get(n)!==t));
-      const oldTexts=new Set(baseline.values());const output=candidates.filter(x=>!oldTexts.has(x.t)).map(x=>x.t).join('\n');
+      await sleep(850);if(j.canceled)return;
+      const user=matchingUser(j.prompt),stop=!!stopButton();
+      if(stop)sawStop=true;
+      const oldTexts=new Set(baseline.values());
+      const candidates=(user?followingReplies(user):j.mode==='recover'?[]:nodes().filter(n=>!baseline.has(n)||baseline.get(n)!==read(n))).map(n=>read(n)).filter(t=>t&&(user||!oldTexts.has(t)));
+      const output=candidates.join('\n');
+      if(!confirmed&&(user||output||stop)){confirmed=true;await notify(j,'progress',{phase:'watching',text:'New conversation response detected.'});}
       if(output!==previous){previous=output;lastChange=Date.now();changed=true;}
       const marker=site==='plan'?'<<<END_PLAN>>>':'<<<END_PROJECT>>>';
       const finished=output.trimEnd().replace(/\n`{3,}\s*$/,'').trimEnd().endsWith(marker);
-      if(changed&&finished&&!stopButton()&&Date.now()-lastChange>6500){await notify(j,'result',{text:output});return;}
+      const completePlan=site==='plan'&&sawStop&&!stop&&output.length>30&&Date.now()-lastChange>12000;
+      if(changed&&output&&confirmed&&!stop&&((finished&&Date.now()-lastChange>4500)||completePlan)){await notify(j,'result',{text:output});return;}
     }
-    if(!j.canceled)throw Error('Completion marker was not detected. Inspect the AI response and use Capture latest reply or paste the response manually.');
+    if(!j.canceled)throw Error('Completion not detected. Inspect the AI response and use Capture latest reply or paste it manually.');
   }catch(e){if(!j.canceled)await notify(j,'issue',{error:e.message});}finally{if(job===j)job=null;}
 }
 chrome.runtime.onMessage.addListener((msg,_sender,respond)=>{
-  if(msg.kind==='probe'){respond({ok:true,editor:describe(composer()),diagnostic:diagnostic()});return;}
+  if(msg.kind==='probe'){respond({ok:true,editor:describe(composer()),active:!!job&&!job.canceled,diagnostic:diagnostic()});return;}
   if(msg.kind==='capture'){if(stopButton()){respond({ok:false,error:'The AI is still generating. Wait for it to finish.'});return;}const replies=nodes();let text=replies.length?read(replies.at(-1)):'';if(site==='build'&&text.includes('<<<END_PROJECT>>>')&&!text.includes('<<<FILE:')){for(let i=replies.length-2;i>=0;i--){const part=read(replies[i]);if(part.includes('<<<END_PROJECT>>>'))break;text=part+'\n'+text;if(part.includes('<<<FILE:'))break;}}respond(text?{ok:true,text}:{ok:false,error:'No assistant reply was detected. Copy and paste it manually.'});return;}
   if(msg.kind==='cancel'){if(job?.id===msg.requestId)job.canceled=true;respond({ok:true});return;}
   if(msg.kind==='run'){
