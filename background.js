@@ -1,6 +1,6 @@
 importScripts('core.js');
 const C=FlowCore, URLs={plan:'https://chatgpt.com/',build:'https://chat.deepseek.com/'};
-const fresh=()=>({status:'idle',stage:'plan',logs:[],files:[],plan:'',raw:'',tabs:{},name:'',idea:'',stack:'Any / AI decides',review:true,limits:C.DEFAULT_LIMITS});
+const fresh=()=>({status:'idle',stage:'plan',logs:[],files:[],plan:'',raw:'',tabs:{},name:'',idea:'',stack:'Any / AI decides',review:false,limits:C.DEFAULT_LIMITS});
 let chain=Promise.resolve();
 const serial=fn=>{const p=chain.then(fn);chain=p.catch(()=>{});return p;};
 async function state(){return (await chrome.storage.local.get('flow')).flow||fresh();}
@@ -9,7 +9,7 @@ function log(s,message,level='info'){s.logs=[...(s.logs||[]),{time:Date.now(),me
 function pause(s,message){s.status='paused';s.error=message;log(s,message,'warn');}
 function prompt(s){return C.checkLength(C.promptFor(s),C.limits(s.limits)[s.stage],s.stage==='plan'?'ChatGPT prompt':'DeepSeek prompt');}
 async function openStage(s){
-  prompt(s);s.mode='auto';s.phase='preparing';s.status='opening';s.error='';s.requestId=crypto.randomUUID();s.started=Date.now();log(s,'Opening '+(s.stage==='plan'?'ChatGPT':'DeepSeek')+' in a fresh tab.');await save(s);
+  s.tokens=s.tokens||{};s.tokens[s.stage]=crypto.randomUUID().replace(/-/g,'').slice(0,8);prompt(s);s.mode='auto';s.phase='preparing';s.status='opening';s.error='';s.requestId=crypto.randomUUID();s.started=Date.now();log(s,'Opening '+(s.stage==='plan'?'ChatGPT':'DeepSeek')+' in a fresh tab.');await save(s);
   try{
     const t=await chrome.tabs.create({url:URLs[s.stage],active:true});
     s.tabs[s.stage]=t.id;await save(s);
@@ -26,15 +26,15 @@ async function dispatch(s){
     const ready=await chrome.tabs.sendMessage(id,{kind:'probe'});
     if(!ready?.ok)return;
     s.status='running';log(s,s.mode==='pick'?'Click the message box in the AI tab.':s.mode==='watch'?'Preparing manual-send watcher.':s.mode==='recover'?'Reconnecting to the conversation.':'Connected to '+(s.stage==='plan'?'ChatGPT':'DeepSeek')+'. Locating message box…');await save(s);
-    const response=await chrome.tabs.sendMessage(id,{kind:'run',requestId:s.requestId,stage:s.stage,prompt:prompt(s),mode:s.mode||'auto'});
+    const response=await chrome.tabs.sendMessage(id,{kind:'run',requestId:s.requestId,stage:s.stage,prompt:prompt(s),mode:s.mode||'auto',markers:C.envelope(s.stage,s.tokens?.[s.stage])});
     if(!response?.ok)throw Error(response?.error||'Page did not accept the request.');
   }catch(e){if(s.status==='running'){pause(s,'Could not start reliably. Check the AI tab, then use recovery controls. '+e.message);await save(s);}}
 }
 async function accept(s,raw){
   if(typeof raw!=='string'||!raw.trim())throw Error('Paste or capture a non-empty response.');
   if(s.stage==='plan'){
-    s.plan=raw.replace(/<<<END_PLAN>>>/g,'').trim();log(s,'Architecture brief captured.','success');s.status='review';s.error='';await save(s);
-    if(!s.review){const build=C.buildPrompt(s.plan,s.baseFiles),cap=C.limits(s.limits).build;if(cap&&build.length>cap){s.error='DeepSeek prompt exceeds your limit. Shorten the brief or raise the limit before sending.';log(s,s.error,'warn');await save(s);}else{s.stage='build';await openStage(s);}}
+    s.plan=raw.replace(/<<<END_PLAN>>>/g,'').replace(/^DEGPT_PLAN_(?:BEGIN|END)_[a-f0-9]{8}\s*$/gm,'').trim();log(s,'Architecture brief captured.','success');s.status='review';s.error='';await save(s);
+    if(!s.review){log(s,'Automatic handoff: preparing DeepSeek prompt.');await save(s);const build=C.buildPrompt(s.plan,s.baseFiles),cap=C.limits(s.limits).build;if(cap&&build.length>cap){s.error='DeepSeek prompt exceeds your limit. Shorten the brief or raise the limit before sending.';log(s,s.error,'warn');await save(s);}else{s.stage='build';await openStage(s);}}
   }else{
     s.raw=raw;try{s.files=C.parseProject(raw);s.status='done';s.error='';delete s.baseFiles;log(s,'Project ready: '+s.files.length+' files.','success');}
     catch(e){pause(s,e.message);}await save(s);
@@ -73,7 +73,7 @@ async function handle(msg,sender){
     case 'capture':{
       if(!['paused','running'].includes(s.status))throw Error('There is no reply to capture.');
       const id=s.tabs[s.stage];if(!id)throw Error('AI tab missing.');
-      const result=await chrome.tabs.sendMessage(id,{kind:'capture'}).catch(()=>null);
+      const result=await chrome.tabs.sendMessage(id,{kind:'capture',prompt:C.promptFor(s),markers:C.envelope(s.stage,s.tokens?.[s.stage]),selection:!!msg.selection}).catch(()=>null);
       if(!result?.ok)throw Error(result?.error||'AI tab not connected. Copy the reply manually.');
       await stopBridge(s);await accept(s,result.text);break;
     }
@@ -93,7 +93,7 @@ async function reconnect(s){
   const ready=await chrome.tabs.sendMessage(id,{kind:'probe'}).catch(()=>null);
   if(!ready?.ok||ready.active)return;
   log(s,'Chat page changed. Reconnecting without resending the prompt.');await save(s);
-  const reply=await chrome.tabs.sendMessage(id,{kind:'run',requestId:s.requestId,stage:s.stage,prompt:prompt(s),mode:'recover'}).catch(()=>null);
+  const reply=await chrome.tabs.sendMessage(id,{kind:'run',requestId:s.requestId,stage:s.stage,prompt:prompt(s),mode:'recover',markers:C.envelope(s.stage,s.tokens?.[s.stage])}).catch(()=>null);
   if(!reply?.ok){pause(s,'Could not reconnect. Capture the latest reply or use manual recovery.');await save(s);}
 }
 chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='complete')serial(async()=>{const s=await state();if(s.tabs[s.stage]!==id)return;if(s.status==='opening')await dispatch(s);else await reconnect(s);});});

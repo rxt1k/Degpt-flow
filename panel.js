@@ -13,13 +13,13 @@ function previewBudget(){try{const config=limitsFromForm(),n=C.planPrompt($('ide
 function reviewBudget(){try{const cap=valueLimit('review-limit'),n=C.buildPrompt($('plan-edit').value.trim(),s?.baseFiles).length,over=!!cap&&n>cap;$('review-count').textContent='DeepSeek: '+n+' / '+(cap||'unlimited')+' characters'+(over?' — shorten brief or raise the limit.':'');$('review-count').classList.toggle('over-budget',over);$('approve').disabled=over;}catch(e){$('review-count').textContent=e.message;$('approve').disabled=true;}}
 function render(next){
   s=next;
-  if(initial){$('project-name').value=s.name||'';$('idea').value=s.idea||'';$('stack').value=s.stack||'Any / AI decides';$('review').checked=s.review!==false;const config=C.limits(s.limits);$('plan-limit').value=config.plan;$('build-limit').value=config.build;initial=false;}
+  if(initial){$('project-name').value=s.name||'';$('idea').value=s.idea||'';$('stack').value=s.stack||'Any / AI decides';$('review').checked=!!s.tokens&&s.review===true;const config=C.limits(s.limits);$('plan-limit').value=config.plan;$('build-limit').value=config.build;initial=false;}
   $('char-count').textContent=$('idea').value.length.toLocaleString()+' chars';
   const ongoing=['opening','running','review'].includes(s.status);
   $('start').disabled=ongoing;$('start').querySelector('span').textContent=ongoing?'Flow in progress':'Start flow';
   $('state-label').textContent=s.status==='done'?'Complete':s.status;
   $('state-label').className='status-pill '+s.status;
-  show('revise-row',s.files.length>0);show('active-controls',['opening','running','review'].includes(s.status));show('review-box',s.status==='review');show('recovery',s.status==='paused');show('done-box',s.status==='done');
+  show('revise-row',s.files.length>0);show('active-controls',['opening','running','review'].includes(s.status));show('active-capture',s.status==='running');show('review-box',s.status==='review');show('recovery',s.status==='paused');show('done-box',s.status==='done');
   const planDone=!!s.plan,buildDone=s.status==='done';
   setStep('plan',planDone?'complete':s.stage==='plan'&&ongoing?'active':'',planDone?'Done':s.stage==='plan'&&ongoing?'Working':s.stage==='plan'&&s.status==='paused'?'Paused':'Ready');
   setStep('build',buildDone?'complete':s.stage==='build'&&ongoing?'active':'',buildDone?'Done':s.stage==='build'&&ongoing?'Working':s.stage==='build'&&s.status==='paused'?'Paused':'Waiting');
@@ -61,6 +61,8 @@ $('pick-input').onclick=()=>act('resume',{mode:'pick'});
 $('manual-watch').onclick=async()=>{await copy(C.promptFor(s));await act('resume',{mode:'watch'});};
 $('reconnect-watch').onclick=()=>act('resume',{mode:'recover'});
 $('capture-reply').onclick=()=>act('capture');
+$('capture-now').onclick=()=>act('capture');
+$('capture-selection').onclick=()=>act('capture',{selection:true});
 $('copy-prompt').onclick=()=>copy(C.promptFor(s));
 $('submit-manual').onclick=async()=>{await act('manual',{text:$('manual').value});if(s.status!=='paused')$('manual').value='';};
 $('to-files').onclick=()=>navigate('files');

@@ -68,7 +68,7 @@ function sendButton(input){
   const generic=all('button[type="submit"],[role="button"].ds-icon-button--primary,.ds-icon-button--primary,#composer-submit-button').filter(b=>enabled(b)&&near(input,b)&&!/stop|voice|search|upload|feedback|share|log in|sign in/i.test(attrs(b)));
   return generic.length===1?generic[0]:null;
 }
-function userNodes(){return all(site==='plan'?'[data-message-author-role="user"],[data-role="user"]':'[data-message-author-role="user"],[data-role="user"],.fbb737a4').filter(visible);}
+function userNodes(){return all(site==='plan'?'[data-message-author-role="user"],[data-role="user"],[data-turn="user"],[data-author="user"],[data-testid*="user-message"],[data-message-role="user"]':'[data-message-author-role="user"],[data-role="user"],[data-turn="user"],.fbb737a4').filter(visible);}
 function matchingUser(prompt){const target=normalized(prompt);return userNodes().findLast(n=>{const text=normalized(n.innerText||n.textContent||'');return text===target||(target.length>100&&text.includes(target.slice(0,90))&&text.includes(target.slice(-90)));});}
 function followingReplies(user){return nodes().filter(n=>user&&(user.compareDocumentPosition(n)&4));}
 async function readyComposer(j){
@@ -109,9 +109,54 @@ function chooseInput(j){
   });
 }
 function nodes(){
-  const selectors=site==='plan'?'[data-message-author-role="assistant"]':'[data-message-author-role="assistant"], [data-role="assistant"], .ds-markdown';
+  const selectors='[data-message-author-role="assistant"],[data-role="assistant"],[data-turn="assistant"],[data-author="assistant"],[data-message-role="assistant"],[data-testid*="assistant-message"],[aria-label="Assistant response"]'+(site==='build'?',.ds-markdown':'');
   const candidates=all(selectors).filter(visible);
   return candidates.filter(n=>!candidates.some(p=>p!==n&&p.contains(n)));
+}
+function markdownNodes(){return all('main .markdown,main .prose,main [class*="markdown"],[role="main"] .markdown,[role="main"] .prose,.ds-markdown').filter(visible).filter(n=>!n.closest('[data-message-author-role="user"],[data-role="user"],[data-turn="user"],[contenteditable="true"],form,nav,aside'));}
+function cleanMarker(line){return line.trim().replace(/^[`*_~]+|[`*_~]+$/g,'').trim();}
+function extractEnvelope(raw,markers){
+  if(!markers?.begin||!markers?.end||!raw?.includes(markers.begin)||!raw.includes(markers.end))return '';
+  const lines=String(raw).replace(/\r\n/g,'\n').split('\n');let begin=-1,last='';
+  for(let i=0;i<lines.length;i++){
+    const line=cleanMarker(lines[i]);
+    if(line===markers.begin)begin=i;
+    else if(line===markers.end&&begin>=0){const content=lines.slice(begin+1,i).join('\n').trim();if(content)last=content;begin=-1;}
+  }
+  if(!last){
+    // Some Markdown renderers collapse single newlines into one paragraph.
+    // Read the most recent marker pair, but never mistake our own instruction
+    // (which mentions both markers inline) for generated content.
+    const end=raw.lastIndexOf(markers.end),begin=raw.lastIndexOf(markers.begin,end-1);
+    if(begin>=0&&end>begin){
+      const middle=raw.slice(begin+markers.begin.length,end).trim().replace(/^[`*_~]+|[`*_~]+$/g,'').trim();
+      if(middle.length>30&&!/^(?:[;,.\s]*last line|[;,.\s]*and finish with|[;,.\s]*and end with)/i.test(middle)&&!middle.includes('DEGPT_'))last=middle;
+    }
+  }
+  return last.replace(/^`{3,}(?:[a-zA-Z]+)?[ \t]*\n/,'').replace(/\n`{3,}[ \t]*$/,'').trim();
+}
+function markedReply(markers){
+  if(!markers)return '';
+  // A per-run pair of standalone markers lets us read an answer even when a
+  // provider replaces every message class. The prompt mentions them inline.
+  // Prefer exact pre/code content so source indentation survives.
+  for(const el of [...all('pre').filter(visible).reverse(),...nodes().reverse(),...markdownNodes().reverse()]){
+    if(!el.textContent?.includes(markers.end))continue;
+    const text=extractEnvelope(read(el),markers);if(text)return text;
+  }
+  for(const root of roots()){
+    const body=root.body||root.host||root.documentElement;
+    if(!body||!body.textContent?.includes(markers.end))continue;
+    const text=extractEnvelope(body.innerText||body.textContent||'',markers);if(text)return text;
+  }
+  return '';
+}
+function turnFinished(node){
+  if(!node)return false;
+  let p=node;for(let i=0;p&&i<5;i++,p=p.parentElement){
+    if(p.querySelector('[data-testid="copy-turn-action-button"],[data-testid="good-response-turn-action-button"],[data-testid="bad-response-turn-action-button"],[data-testid="regenerate-turn-action-button"],button[aria-label="Good response"],button[aria-label="Bad response"]'))return true;
+  }
+  return false;
 }
 function read(n){
   // Preserve code text rather than rendered syntax spans or toolbar buttons.
@@ -128,7 +173,7 @@ function read(n){
     if(block)result.push('\n');
   } walk(clone);return result.join('').trim();
 }
-function snapshot(){return new Map(nodes().map(n=>[n,read(n)]));}
+function snapshot(){return new Map([...new Set([...nodes(),...markdownNodes()])].map(n=>[n,read(n)]));}
 const notify=(j,kind,extra={})=>chrome.runtime.sendMessage({kind,requestId:j.id,...extra}).catch(()=>{});
 async function waitFor(fn,j,ms=45000){const end=Date.now()+ms;while(Date.now()<end&&!j.canceled){const result=fn();if(result)return result;await sleep(400);}return null;}
 const textOf=e=>String(e?.value??e?.innerText??e?.textContent??'');
@@ -187,33 +232,60 @@ async function run(j){
         else{throw Error('Send did not submit the prompt. It is still in the editor. Click Send yourself, then use “Reconnect / watch reply”.');}
       }
     }
-    let previous='',lastChange=Date.now(),changed=false,sawStop=false;
-    const end=Date.now()+14*60000;
+    let previous='',lastChange=Date.now(),changed=false,sawStop=false,reportedReply=false,lastLog=Date.now();
+    const monitorStart=Date.now(),end=monitorStart+14*60000;
+    const oldTexts=new Set(baseline.values());
     while(Date.now()<end&&!j.canceled){
       await sleep(850);if(j.canceled)return;
       const user=matchingUser(j.prompt),stop=!!stopButton();
       if(stop)sawStop=true;
-      const oldTexts=new Set(baseline.values());
-      const candidates=(user?followingReplies(user):j.mode==='recover'?[]:nodes().filter(n=>!baseline.has(n)||baseline.get(n)!==read(n))).map(n=>read(n)).filter(t=>t&&(user||!oldTexts.has(t)));
-      const output=candidates.join('\n');
-      if(!confirmed&&(user||output||stop)){confirmed=true;await notify(j,'progress',{phase:'watching',text:'New conversation response detected.'});}
+      let roleCandidates=user?followingReplies(user):j.mode==='recover'?[]:nodes().filter(n=>!baseline.has(n)||baseline.get(n)!==read(n));
+      if(!roleCandidates.length){
+        const possible=markdownNodes().filter(n=>user?(user.compareDocumentPosition(n)&4):j.mode!=='recover'&&(!baseline.has(n)||baseline.get(n)!==read(n)));
+        roleCandidates=possible.filter(n=>!possible.some(p=>p!==n&&p.contains(n)));
+      }
+      const roleOutput=roleCandidates.map(n=>read(n)).filter(t=>t&&(user||!oldTexts.has(t))).join('\n').trim();
+      const marked=markedReply(j.markers);
+      // Marked response does not depend on ChatGPT's current DOM selectors or
+      // on the user bubble being recognized after a route transition.
+      const output=marked||roleOutput;
+      if(!confirmed&&(user||output||stop)){confirmed=true;await notify(j,'progress',{phase:'watching',text:'Conversation activity detected.'});}
       if(output!==previous){previous=output;lastChange=Date.now();changed=true;}
-      const marker=site==='plan'?'<<<END_PLAN>>>':'<<<END_PROJECT>>>';
-      const finished=output.trimEnd().replace(/\n`{3,}\s*$/,'').trimEnd().endsWith(marker);
-      const completePlan=site==='plan'&&sawStop&&!stop&&output.length>30&&Date.now()-lastChange>12000;
-      if(changed&&output&&confirmed&&!stop&&((finished&&Date.now()-lastChange>4500)||completePlan)){await notify(j,'result',{text:output});return;}
+      if(output&&!reportedReply){reportedReply=true;await notify(j,'progress',{phase:'watching',text:'Assistant response detected ('+output.length+' characters). Waiting for completion…'});}
+      const oldMarker=site==='plan'?'<<<END_PLAN>>>':'<<<END_PROJECT>>>';
+      const legacyFinished=output.trimEnd().replace(/\n`{3,}\s*$/,'').trimEnd().endsWith(oldMarker);
+      const stable=Date.now()-lastChange;
+      // A unique terminal marker is stronger evidence than a possibly stale
+      // stop button. Fallback requires assistant-specific content and stability.
+      const completePlan=site==='plan'&&!stop&&roleOutput.length>30&&((sawStop&&stable>9000)||(turnFinished(roleCandidates.at(-1))&&stable>5000)||(stable>25000&&confirmed&&(!!user||nodes().some(n=>roleCandidates.includes(n)))));
+      if(changed&&output&&((marked&&stable>1800)||(legacyFinished&&!stop&&stable>4500)||completePlan)){
+        await notify(j,'progress',{phase:'watching',text:'Reply captured ('+output.length+' characters) using '+(marked?'unique completion markers':legacyFinished?'legacy completion marker':'stable assistant response')+'.'});
+        await notify(j,'result',{text:output});return;
+      }
+      if(Date.now()-lastLog>15000){lastLog=Date.now();await notify(j,'progress',{phase:'watching',text:'Watching '+model+': '+(output?output.length+' reply characters observed':stop?'generation in progress':'no recognized reply yet')+'.'});}
+      if(!output&&!stop&&Date.now()-monitorStart>95000)throw Error('No reply detected after 95 seconds (user bubbles: '+userNodes().length+', assistant bubbles: '+nodes().length+', markdown blocks: '+markdownNodes().length+'). If the AI answered, use Capture latest reply or copy its text manually. No prompt was re-sent.');
     }
     if(!j.canceled)throw Error('Completion not detected. Inspect the AI response and use Capture latest reply or paste it manually.');
   }catch(e){if(!j.canceled)await notify(j,'issue',{error:e.message});}finally{if(job===j)job=null;}
 }
 chrome.runtime.onMessage.addListener((msg,_sender,respond)=>{
   if(msg.kind==='probe'){respond({ok:true,editor:describe(composer()),active:!!job&&!job.canceled,diagnostic:diagnostic()});return;}
-  if(msg.kind==='capture'){if(stopButton()){respond({ok:false,error:'The AI is still generating. Wait for it to finish.'});return;}const replies=nodes();let text=replies.length?read(replies.at(-1)):'';if(site==='build'&&text.includes('<<<END_PROJECT>>>')&&!text.includes('<<<FILE:')){for(let i=replies.length-2;i>=0;i--){const part=read(replies[i]);if(part.includes('<<<END_PROJECT>>>'))break;text=part+'\n'+text;if(part.includes('<<<FILE:'))break;}}respond(text?{ok:true,text}:{ok:false,error:'No assistant reply was detected. Copy and paste it manually.'});return;}
+  if(msg.kind==='capture'){
+    if(msg.selection){const text=roots().map(r=>r.getSelection?.()?.toString()||'').find(t=>t.trim());respond(text?{ok:true,text}:{ok:false,error:'Select the assistant reply text on the AI page first.'});return;}
+    const marked=markedReply(msg.markers||job?.markers);if(marked){respond({ok:true,text:marked});return;}
+    if(stopButton()){respond({ok:false,error:'The AI is still generating. Wait for it to finish.'});return;}
+    const user=msg.prompt?matchingUser(msg.prompt):null;
+    let replies=user?followingReplies(user):nodes();
+    if(!replies.length){const candidates=markdownNodes().filter(n=>!user||(user.compareDocumentPosition(n)&4));replies=candidates.filter(n=>!candidates.some(p=>p!==n&&p.contains(n)));}
+    let text=replies.length?read(replies.at(-1)):'';
+    if(site==='build'&&text.includes('<<<END_PROJECT>>>')&&!text.includes('<<<FILE:')){for(let i=replies.length-2;i>=0;i--){const part=read(replies[i]);if(part.includes('<<<END_PROJECT>>>'))break;text=part+'\n'+text;if(part.includes('<<<FILE:'))break;}}
+    respond(text?{ok:true,text}:{ok:false,error:'No assistant reply was detected. Select the reply text and use Capture selection, or copy and paste it manually.'});return;
+  }
   if(msg.kind==='cancel'){if(job?.id===msg.requestId)job.canceled=true;respond({ok:true});return;}
   if(msg.kind==='run'){
     if(msg.stage!==site){respond({ok:false,error:'Wrong AI website.'});return;}
     if(job&&!job.canceled){respond({ok:false,error:'A flow is already running in this tab.'});return;}
-    const j={id:msg.requestId,prompt:msg.prompt,mode:msg.mode||'auto',canceled:false};job=j;respond({ok:true});void run(j);
+    const j={id:msg.requestId,prompt:msg.prompt,markers:msg.markers,mode:msg.mode||'auto',canceled:false};job=j;respond({ok:true});void run(j);
   }
 });
 })();

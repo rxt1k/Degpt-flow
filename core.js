@@ -33,15 +33,18 @@ function parseProject(raw){
 }
 const DEFAULT_LIMITS={plan:1000,build:2000};
 function limits(value){const valid=n=>typeof n==='number'&&Number.isInteger(n)&&(n===0||(n>=300&&n<=1000000));return {plan:valid(value?.plan)?value.plan:DEFAULT_LIMITS.plan,build:valid(value?.build)?value.build:DEFAULT_LIMITS.build};}
-function buildPrompt(plan,currentFiles){
-  return 'Build a complete runnable project with README, no omitted code. Use one five-backtick text fence. For each file output:\n<<<FILE: path>>>\ncode\n<<<END_FILE>>>\nRepeat for all files. End with '+END+'. Relative paths only.\n\n'+plan+(currentFiles?.length?'\n\nCurrent files (return full updated project):\n'+currentFiles.map(f=>'<<<FILE: '+f.path+'>>>\n'+f.content+'\n<<<END_FILE>>>').join('\n'):'');
+const tokenOf=v=>/^[a-f0-9]{8}$/.test(v||'')?v:'00000000';
+const envelope=(stage,token)=>({begin:'DEGPT_'+stage.toUpperCase()+'_BEGIN_'+tokenOf(token),end:'DEGPT_'+stage.toUpperCase()+'_END_'+tokenOf(token)});
+function buildPrompt(plan,currentFiles,token){
+  const mark=envelope('build',token);
+  return 'Build a complete runnable project, include README. Output one plain text fence; start with '+mark.begin+' and finish with '+mark.end+' on separate lines. Between them, repeat:\n<<<FILE: path>>>\ncode\n<<<END_FILE>>>\nEnd files with '+END+'. Relative paths only; no omitted code.\n\n'+plan+(currentFiles?.length?'\n\nCurrent files (return full updated project):\n'+currentFiles.map(f=>'<<<FILE: '+f.path+'>>>\n'+f.content+'\n<<<END_FILE>>>').join('\n'):'');
 }
-function planPrompt(idea,name,stack,revision,config){
-  const cap=limits(config).build;
-  const target=cap?Math.max(80,cap-buildPrompt('',[]).length):0;
-  return 'Write a coding brief'+(target?' in at most '+target+' characters':'')+' (requirements, UI, files, tests; no code). End with '+PLAN+'.\nProject: '+name+' | '+stack+'\n'+idea+(revision?'\nPreserve existing features.':'');
+function planPrompt(idea,name,stack,revision,config,token){
+  const cap=limits(config).build,mark=envelope('plan',token);
+  const target=cap?Math.max(45,cap-buildPrompt('',[]).length):0;
+  return 'Write a coding brief'+(target?' in at most '+target+' characters':'')+' (requirements, UI, files, tests). In one text code fence: first line '+mark.begin+'; last line '+mark.end+'.\nProject: '+name+' | '+stack+'\n'+idea+(revision?'\nPreserve existing features.':'');
 }
-function promptFor(s){return s.stage==='plan'?planPrompt(s.idea,s.name,s.stack,s.revision,s.limits):buildPrompt(s.plan,s.baseFiles);}
+function promptFor(s){return s.stage==='plan'?planPrompt(s.idea,s.name,s.stack,s.revision,s.limits,s.tokens?.plan):buildPrompt(s.plan,s.baseFiles,s.tokens?.build);}
 function checkLength(prompt,cap,label){if(cap&&prompt.length>cap)throw Error(label+' is '+prompt.length+' characters; your limit is '+cap+'. Shorten it or increase the limit. No text was truncated.');return prompt;}
 const table=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
 function crc32(bytes){let c=0xffffffff;for(const b of bytes)c=table[(c^b)&255]^(c>>>8);return(c^0xffffffff)>>>0;}
@@ -58,5 +61,5 @@ function zipBytes(files, folder){
   const [e,v]=header(22);v.setUint32(0,0x06054b50,true);v.setUint16(8,files.length,true);v.setUint16(10,files.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);
   return new Blob([...parts,...central,e],{type:'application/zip'});
 }
-root.FlowCore={slug,safePath,validateFiles,parseProject,planPrompt,buildPrompt,zipBytes,PLAN,END,DEFAULT_LIMITS,limits,promptFor,checkLength};
+root.FlowCore={slug,safePath,validateFiles,parseProject,planPrompt,buildPrompt,zipBytes,PLAN,END,DEFAULT_LIMITS,limits,promptFor,checkLength,envelope};
 })(globalThis);
