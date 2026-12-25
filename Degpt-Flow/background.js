@@ -1,0 +1,77 @@
+importScripts('core.js');
+const C=FlowCore, URLs={plan:'https://chatgpt.com/',build:'https://chat.deepseek.com/'};
+const fresh=()=>({status:'idle',stage:'plan',logs:[],files:[],plan:'',raw:'',tabs:{},name:'',idea:'',stack:'Any / AI decides',review:true});
+let chain=Promise.resolve();
+const serial=fn=>{const p=chain.then(fn);chain=p.catch(()=>{});return p;};
+async function state(){return (await chrome.storage.local.get('flow')).flow||fresh();}
+async function save(s){await chrome.storage.local.set({flow:s});}
+function log(s,message,level='info'){s.logs=[...(s.logs||[]),{time:Date.now(),message,level}].slice(-120);}
+function pause(s,message){s.status='paused';s.error=message;log(s,message,'warn');}
+function prompt(s){return s.stage==='plan'?C.planPrompt(s.idea,s.name,s.stack,s.revision):C.buildPrompt(s.plan,s.baseFiles);}
+async function openStage(s){
+  s.status='opening';s.error='';s.requestId=crypto.randomUUID();s.started=Date.now();log(s,'Opening '+(s.stage==='plan'?'ChatGPT':'DeepSeek')+' in a fresh tab.');await save(s);
+  try{
+    const t=await chrome.tabs.create({url:URLs[s.stage],active:true});
+    s.tabs[s.stage]=t.id;await save(s);
+    if(t.status==='complete')await dispatch(s);
+  }catch(e){pause(s,e.message);await save(s);}
+}
+async function dispatch(s){
+  if(s.status!=='opening')return;
+  const id=s.tabs[s.stage]; if(!id)return;
+  const tab=await chrome.tabs.get(id).catch(()=>null);
+  if(!tab){pause(s,'AI tab was closed. Open a new tab or paste the response manually.');return save(s);}
+  if(tab.status!=='complete'||!tab.url?.startsWith(URLs[s.stage]))return;
+  try{
+    const ready=await chrome.tabs.sendMessage(id,{kind:'probe'});
+    if(!ready?.ok)return;
+    s.status='running';log(s,'Waiting for '+(s.stage==='plan'?'ChatGPT':'DeepSeek')+' to complete its response.');await save(s);
+    const response=await chrome.tabs.sendMessage(id,{kind:'run',requestId:s.requestId,stage:s.stage,prompt:prompt(s)});
+    if(!response?.ok)throw Error(response?.error||'Page did not accept the request.');
+  }catch(e){if(s.status==='running'){pause(s,'Could not start reliably. Check the AI tab, then use recovery controls. '+e.message);await save(s);}}
+}
+async function accept(s,raw){
+  if(typeof raw!=='string'||!raw.trim())throw Error('Paste or capture a non-empty response.');
+  if(s.stage==='plan'){
+    s.plan=raw.replace(/<<<END_PLAN>>>/g,'').trim();log(s,'Architecture brief captured.','success');s.status='review';s.error='';await save(s);
+    if(!s.review){s.stage='build';await openStage(s);}
+  }else{
+    s.raw=raw;try{s.files=C.parseProject(raw);s.status='done';s.error='';delete s.baseFiles;log(s,'Project ready: '+s.files.length+' files.','success');}
+    catch(e){pause(s,e.message);}await save(s);
+  }
+}
+async function stopBridge(s){const id=s.tabs[s.stage];if(id)await chrome.tabs.sendMessage(id,{kind:'cancel',requestId:s.requestId}).catch(()=>{});}
+async function handle(msg,sender){
+  let s=await state();
+  if(sender.tab && !(sender.url||"").startsWith(chrome.runtime.getURL("panel.html"))){
+    if(sender.tab.id!==s.tabs[s.stage]||msg.requestId!==s.requestId||s.status!=='running')return {ok:false};
+    if(msg.kind==='result')await accept(s,msg.text);
+    else if(msg.kind==='issue'){pause(s,msg.error);await save(s);}
+    else if(msg.kind==='progress'){log(s,msg.text);await save(s);}
+    return {ok:true};
+  }
+  switch(msg.kind){
+    case 'get':return {ok:true,state:s};
+    case 'start':{
+      if(['opening','running','review'].includes(s.status))throw Error('Stop or finish the current flow first.');
+      if(!msg.idea?.trim())throw Error('Enter your idea first.');
+      const old=s.files; const revise=!!msg.revision&&old.length>0;
+      s={...fresh(),name:msg.name?.trim()||'Untitled project',idea:msg.idea.trim(),stack:msg.stack||'Any / AI decides',review:!!msg.review,revision:revise,files:revise?old:[],baseFiles:revise?old:[]};log(s,revise?'Revision started.':'New flow started.');await openStage(s);break;
+    }
+    case 'approve':if(s.status!=='review')throw Error('No plan awaiting review.');s.plan=msg.plan?.trim()||s.plan;s.stage='build';await openStage(s);break;
+    case 'stop':if(['opening','running','review'].includes(s.status)){await stopBridge(s);pause(s,'Flow stopped. Existing files were preserved.');await save(s);}break;
+    case 'retry':if(s.status!=='paused')throw Error('No paused stage.');await openStage(s);break;
+    case 'manual':if(!['paused','running','opening','review'].includes(s.status))throw Error('No stage to recover.');await stopBridge(s);await accept(s,msg.text);break;
+    case 'focus':{const id=s.tabs[msg.stage||s.stage];if(id){const tab=await chrome.tabs.get(id).catch(()=>null);if(tab){await chrome.windows.update(tab.windowId,{focused:true});await chrome.tabs.update(id,{active:true});break;}}await chrome.tabs.create({url:URLs[msg.stage||s.stage],active:true});break;}
+    case 'saveFile':if(!['done','paused'].includes(s.status))throw Error('Wait for the active stage.');s.files=C.validateFiles(s.files.map(f=>f.path===msg.path?{...f,content:msg.content}:f));log(s,'Saved '+msg.path);await save(s);break;
+    case 'reset':if(['opening','running','review'].includes(s.status))await stopBridge(s);s=fresh();await save(s);break;
+    default:throw Error('Unknown action.');
+  }
+  return {ok:true,state:s};
+}
+chrome.runtime.onMessage.addListener((msg,sender,respond)=>{serial(()=>handle(msg,sender)).then(respond,e=>respond({ok:false,error:e.message}));return true;});
+chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='complete')serial(async()=>{const s=await state();if(s.status==='opening'&&s.tabs[s.stage]===id)await dispatch(s);});});
+chrome.tabs.onRemoved.addListener(id=>serial(async()=>{const s=await state();if(['opening','running'].includes(s.status)&&s.tabs[s.stage]===id){pause(s,'AI tab closed. Retry or paste a response.');await save(s);}}));
+chrome.alarms.onAlarm.addListener(a=>{if(a.name!=='flow-watch')return;serial(async()=>{const s=await state();if(s.status==='opening'){if(Date.now()-s.started>120000){pause(s,'Page not ready. Sign in or check the AI site, then retry.');await save(s);}else await dispatch(s);}else if(s.status==='running'&&Date.now()-s.started>15*60000){await stopBridge(s);pause(s,'Response timed out. Recover manually or retry.');await save(s);}});});
+async function setup(){await chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true});await chrome.alarms.create('flow-watch',{periodInMinutes:0.5});}
+chrome.runtime.onInstalled.addListener(setup);chrome.runtime.onStartup.addListener(setup);
