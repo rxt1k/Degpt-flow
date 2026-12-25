@@ -35,6 +35,11 @@ function inputScore(e){
   if(!editable(e))return -1;
   const meta=attrs(e);
   if(site==='plan'&&e.id==='pending-home-input')return -1;
+  // DeepSeek's real chat textarea uses name="search" on the current homepage.
+  // The provider-specific placeholder is authoritative, not the misleading name.
+  const placeholder=e.getAttribute('placeholder')||e.getAttribute('data-placeholder')||'';
+  const deepSeekChat=site==='build'&&e.matches('textarea')&&/^(?:message|ask)\s+deepseek\b/i.test(placeholder.trim());
+  if(deepSeekChat)return 1000;
   const known=/prompt-textarea|chat-input|composer-input|composer-textarea/i.test(meta);
   if(!known&&(/search|filter|rename|password|e-mail|email|one.time|verification|coupon/i.test(meta)||e.closest('nav,aside,[role="search"],[role="dialog"]')))return -1;
   let score=0;
@@ -60,12 +65,50 @@ const enabled=e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='tru
 function near(input,button){
   let p=input.parentElement;for(let i=0;i<6&&p;i++,p=p.parentElement){if(p.contains(button))return true;}return false;
 }
+function deepSeekSend(input){
+  if(site!=='build'||!input||!input.isConnected)return null;
+  const field=input.getBoundingClientRect();
+  // The observed DeepSeek composer uses ._77cefa5; also allow semantic
+  // composer/form ancestors and a bounded proximity search if the hash changes.
+  const scopes=[];
+  const known=input.closest('._77cefa5,[data-testid*="composer" i],form');
+  if(known)scopes.push(known);
+  for(let p=input.parentElement,i=0;p&&i<6;p=p.parentElement,i++)if(!scopes.includes(p))scopes.push(p);
+  for(const scope of scopes){
+    const frame=scope.getBoundingClientRect();
+    if(frame.width<180||frame.height<65||frame.width>field.width+250||frame.height>Math.max(650,field.height+220))continue;
+    const options=[...scope.querySelectorAll('button,[role="button"],.ds-icon-button,[tabindex][class*="icon-button"]')];
+    // Some builds render clickable icon wrappers without a semantic button role.
+    for(const icon of scope.querySelectorAll('svg')){
+      for(let p=icon.parentElement,i=0;p&&p!==scope&&i<4;p=p.parentElement,i++){
+        const r=p.getBoundingClientRect(),style=p.ownerDocument.defaultView.getComputedStyle(p);
+        if(r.width>=20&&r.width<=85&&r.height>=20&&r.height<=85&&style.cursor==='pointer'){
+          if(!options.includes(p))options.push(p);break;
+        }
+      }
+    }
+    const eligible=options.filter(b=>{
+      if(!enabled(b)||b===input||!b.querySelector('svg')||b.getAttribute('aria-pressed')!==null||b.closest('[aria-disabled="true"],[disabled],.ds-icon-button--disabled'))return false;
+      const style=b.ownerDocument.defaultView.getComputedStyle(b);if(style.cursor==='not-allowed'||style.pointerEvents==='none')return false;
+      const meta=attrs(b)+' '+(b.innerText||'')+' '+[...b.querySelectorAll('svg title')].map(x=>x.textContent).join(' ');
+      if(/stop|voice|search|deepthink|attach|upload|feedback|share|settings|close|log in|sign in|microphone/i.test(meta))return false;
+      const r=b.getBoundingClientRect(),gap=frame.right-r.right;
+      return r.width>=20&&r.width<=85&&r.height>=20&&r.height<=85&&gap>=-3&&gap<=48&&r.left>field.left+field.width*.55&&r.top>=field.top-6&&r.bottom<=frame.bottom+3&&frame.bottom-r.bottom<=48;
+    }).sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right);
+    // Nested icon wrappers are sometimes both matched; prefer their outer clickable node.
+    const unique=eligible.filter(b=>!eligible.some(p=>p!==b&&p.contains(b)));
+    if(unique.length===1)return unique[0];
+    if(unique.length>1&&unique[0].getBoundingClientRect().right-unique[1].getBoundingClientRect().right>18)return unique[0];
+  }
+  return null;
+}
 function sendButton(input){
   const exact=['#composer-submit-button[data-testid="send-button"]','#composer-submit-button[aria-label*="Send" i]','[data-testid="send-button"]','[data-testid="composer-send-button"]','[data-testid="send-message-button"]','button[aria-label*="Send" i]','[role="button"][aria-label*="Send" i]','button[title*="Send" i]','[role="button"][title*="Send" i]'];
   for(const selector of exact){
     const match=all(selector).find(b=>enabled(b)&&!(/stop|voice|feedback|share/i.test(attrs(b)))&&(near(input,b)||/composer-submit-button|send-button|send-message-button/i.test(attrs(b))));if(match)return match;
   }
   const generic=all('button[type="submit"],[role="button"].ds-icon-button--primary,.ds-icon-button--primary,#composer-submit-button').filter(b=>enabled(b)&&near(input,b)&&!/stop|voice|search|upload|feedback|share|log in|sign in/i.test(attrs(b)));
+  if(site==='build'){const selected=deepSeekSend(input);if(selected)return selected;}
   return generic.length===1?generic[0]:null;
 }
 function userNodes(){return all(site==='plan'?'[data-message-author-role="user"],[data-role="user"],[data-turn="user"],[data-author="user"],[data-testid*="user-message"],[data-message-role="user"]':'[data-message-author-role="user"],[data-role="user"],[data-turn="user"],.fbb737a4').filter(visible);}
@@ -83,7 +126,7 @@ async function readyComposer(j){
   if(pending&&editable(pending)){await notify(j,'progress',{text:'Only the home input is available. Trying it with navigation-aware submission tracking.'});return pending;}
   return null;
 }
-function describe(e){return e?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.getAttribute('role')?' [role='+e.getAttribute('role')+']':''):'none';}
+function describe(e){return e?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.getAttribute('role')?' [role='+e.getAttribute('role')+']':'')+(e.getAttribute('placeholder')?' [placeholder='+e.getAttribute('placeholder').slice(0,80)+']':'')+(e.getAttribute('name')?' [name='+e.getAttribute('name')+']':''):'none';}
 function diagnostic(){
   const candidates=all(editSelector).filter(editable);
   const auth=!!first(['input[type="password"]','input[autocomplete="one-time-code"]']);
@@ -182,10 +225,17 @@ function type(input,prompt){
   const doc=input.ownerDocument, win=doc.defaultView;
   input.focus();
   if(input.matches('textarea,input')){
-    const proto=input.matches('textarea')?win.HTMLTextAreaElement.prototype:win.HTMLInputElement.prototype;
-    const setter=Object.getOwnPropertyDescriptor(proto,'value').set;
-    setter.call(input,prompt);
-    input.dispatchEvent(new win.InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:prompt}));
+    // Prefer Chrome's text insertion path for DeepSeek, which fires the normal
+    // editing events. If the browser declines, use the native value setter.
+    let inserted=false;
+    if(site==='build'){try{input.setSelectionRange(0,input.value.length);inserted=doc.execCommand('insertText',false,prompt)&&input.value===prompt;}catch{}}
+    if(!inserted){
+      const proto=input.matches('textarea')?win.HTMLTextAreaElement.prototype:win.HTMLInputElement.prototype;
+      const setter=Object.getOwnPropertyDescriptor(proto,'value').set;
+      setter.call(input,prompt);
+      input.dispatchEvent(new win.InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:prompt}));
+      input.dispatchEvent(new win.Event('change',{bubbles:true,composed:true}));
+    }
   }else{
     const sel=doc.getSelection(),range=doc.createRange();range.selectNodeContents(input);sel.removeAllRanges();sel.addRange(range);
     let inserted=false;try{inserted=doc.execCommand('insertText',false,prompt);}catch{}
@@ -222,15 +272,25 @@ async function run(j){
       await notify(j,'progress',{text:'Prompt entered ('+j.prompt.length+' characters).'});
       const button=await waitFor(()=>sendButton(input),j,8000);
       if(j.canceled)return;
-      // Persist a checkpoint before the click; navigation can destroy this script instantly.
-      await notify(j,'progress',{phase:button?'sending':'watching',text:button?'Submitting prompt to '+model+'…':'Send control not recognized. Click Send in the AI tab; watching for the reply.'});
-      if(button){
-        button.click();
+      const enterFallback=site==='build'&&!button&&input.isConnected&&normalized(textOf(input))===normalized(j.prompt);
+      // Persist a checkpoint before either submission method. Never click AND
+      // send Enter for the same prompt if the outcome is uncertain.
+      const method=button?'Send control':enterFallback?'DeepSeek Enter fallback':'manual send';
+      await notify(j,'progress',{phase:button||enterFallback?'sending':'watching',text:button?'Submitting prompt to '+model+' via detected '+describe(button)+'…':enterFallback?'DeepSeek Send icon not recognized. Trying Enter once.':'Send control not recognized. Click Send in the AI tab; watching for the reply.'});
+      if(button||enterFallback){
+        if(button)button.click();
+        else{
+          const win=input.ownerDocument.defaultView;input.focus();
+          const options={key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true,composed:true};
+          input.dispatchEvent(new win.KeyboardEvent('keydown',options));
+          input.dispatchEvent(new win.KeyboardEvent('keyup',options));
+        }
         const accepted=await waitFor(()=>submitted()||!input.isConnected||!normalized(textOf(input)),j,20000);
         if(j.canceled)return;
         if(accepted){confirmed=submitted();await notify(j,'progress',{phase:'watching',text:confirmed?'Submission confirmed. Watching for reply.':'Editor changed or cleared. Watching the conversation; no duplicate submission.'});}
-        else{throw Error('Send did not submit the prompt. It is still in the editor. Click Send yourself, then use “Reconnect / watch reply”.');}
+        else{throw Error(method+' did not confirm submission. The prompt is still in the editor. Click Send yourself, then use “Reconnect / watch reply”.');}
       }
+
     }
     let previous='',lastChange=Date.now(),changed=false,sawStop=false,reportedReply=false,lastLog=Date.now();
     const monitorStart=Date.now(),end=monitorStart+14*60000;
