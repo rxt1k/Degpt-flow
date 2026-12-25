@@ -52,6 +52,10 @@ $('start-form').onsubmit=e=>{e.preventDefault();if(s?.files.length&&!$('revision
 $('approve').onclick=()=>act('approve',{plan:$('plan-edit').value});
 $('stop').onclick=()=>act('stop');$('recover-active').onclick=()=>act('stop');
 $('retry').onclick=()=>act('retry');
+$('retry-same').onclick=()=>act('resume',{mode:'auto'});
+$('pick-input').onclick=()=>act('resume',{mode:'pick'});
+$('manual-watch').onclick=async()=>{await copy(s.stage==='plan'?C.planPrompt(s.idea,s.name,s.stack,s.revision):C.buildPrompt(s.plan,s.baseFiles));await act('resume',{mode:'watch'});};
+$('capture-reply').onclick=()=>act('capture');
 $('copy-prompt').onclick=()=>copy(s.stage==='plan'?C.planPrompt(s.idea,s.name,s.stack,s.revision):C.buildPrompt(s.plan,s.baseFiles));
 $('submit-manual').onclick=async()=>{await act('manual',{text:$('manual').value});if(s.status!=='paused')$('manual').value='';};
 $('to-files').onclick=()=>navigate('files');

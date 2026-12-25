@@ -1,4 +1,4 @@
-# Degpt Flow — 1.0.0
+# Degpt Flow — 1.1.0
 
 A lightweight, dependency-free Chrome Manifest V3 side-panel extension. ChatGPT plans a project; DeepSeek implements it. Generated text files are validated and packaged as a ZIP with its own project directory.
 
@@ -22,7 +22,7 @@ A lightweight, dependency-free Chrome Manifest V3 side-panel extension. ChatGPT 
 
 ## Recovery
 
-If a site has changed its layout, requires authentication, blocks automation, or fails to produce the marker, use **Recover manually** or wait for the paused state. **Copy prompt** copies the exact prompt for the active stage. Submit it manually, copy the complete reply, then paste it into the extension and choose **Use response**. The project parser accepts the file markers requested by the build prompt or JSON in this format:
+If a site has changed its layout, requires authentication, blocks automation, or fails to produce the marker, use **Recovery options** or wait for the paused state. In v1.1, click **Choose message box**, then click the chat input on the AI page; the extension fills it and tries to send. **Retry this tab** repeats automatic detection without opening another chat. **Manual send + watch** copies the prompt and watches for a new response while you paste and send it yourself. **Capture latest reply** retrieves the latest detected completed assistant response; confirm it belongs to your current task. If automatic Send detection fails after typing, press Enter or click Send yourself. **Copy prompt** copies the exact prompt for the active stage. Submit it manually, copy the complete reply, then paste it into the extension and choose **Use response**. The project parser accepts the file markers requested by the build prompt or JSON in this format:
 
 ```json
 {"files":[{"path":"index.html","content":"<!doctype html><title>Hello</title>"}]}
@@ -42,4 +42,4 @@ If the response is truncated, ask the AI for a compact but complete file package
 
 ## Verification
 
-JavaScript syntax, the project parser, ZIP integrity, and the background workflow with mocked Chrome APIs were checked. A live browser integration test could not be completed in the development environment. Automatic selectors must be validated on the real providers.
+JavaScript syntax, the project parser, ZIP integrity, the updated composer/send detection with simulated DOM objects, and the background workflow with mocked Chrome APIs were checked. A live browser integration test could not be completed in the development environment. Automatic selectors must be validated on the real providers.

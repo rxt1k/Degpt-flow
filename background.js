@@ -9,7 +9,7 @@ function log(s,message,level='info'){s.logs=[...(s.logs||[]),{time:Date.now(),me
 function pause(s,message){s.status='paused';s.error=message;log(s,message,'warn');}
 function prompt(s){return s.stage==='plan'?C.planPrompt(s.idea,s.name,s.stack,s.revision):C.buildPrompt(s.plan,s.baseFiles);}
 async function openStage(s){
-  s.status='opening';s.error='';s.requestId=crypto.randomUUID();s.started=Date.now();log(s,'Opening '+(s.stage==='plan'?'ChatGPT':'DeepSeek')+' in a fresh tab.');await save(s);
+  s.mode='auto';s.status='opening';s.error='';s.requestId=crypto.randomUUID();s.started=Date.now();log(s,'Opening '+(s.stage==='plan'?'ChatGPT':'DeepSeek')+' in a fresh tab.');await save(s);
   try{
     const t=await chrome.tabs.create({url:URLs[s.stage],active:true});
     s.tabs[s.stage]=t.id;await save(s);
@@ -25,8 +25,8 @@ async function dispatch(s){
   try{
     const ready=await chrome.tabs.sendMessage(id,{kind:'probe'});
     if(!ready?.ok)return;
-    s.status='running';log(s,'Waiting for '+(s.stage==='plan'?'ChatGPT':'DeepSeek')+' to complete its response.');await save(s);
-    const response=await chrome.tabs.sendMessage(id,{kind:'run',requestId:s.requestId,stage:s.stage,prompt:prompt(s)});
+    s.status='running';log(s,s.mode==='pick'?'Click the message box in the AI tab.':s.mode==='watch'?'Preparing manual-send watcher.':'Connected to '+(s.stage==='plan'?'ChatGPT':'DeepSeek')+'. Locating message box…');await save(s);
+    const response=await chrome.tabs.sendMessage(id,{kind:'run',requestId:s.requestId,stage:s.stage,prompt:prompt(s),mode:s.mode||'auto'});
     if(!response?.ok)throw Error(response?.error||'Page did not accept the request.');
   }catch(e){if(s.status==='running'){pause(s,'Could not start reliably. Check the AI tab, then use recovery controls. '+e.message);await save(s);}}
 }
@@ -61,6 +61,22 @@ async function handle(msg,sender){
     case 'approve':if(s.status!=='review')throw Error('No plan awaiting review.');s.plan=msg.plan?.trim()||s.plan;s.stage='build';await openStage(s);break;
     case 'stop':if(['opening','running','review'].includes(s.status)){await stopBridge(s);pause(s,'Flow stopped. Existing files were preserved.');await save(s);}break;
     case 'retry':if(s.status!=='paused')throw Error('No paused stage.');await openStage(s);break;
+    case 'resume':{
+      if(!['paused','running','opening'].includes(s.status))throw Error('There is no active stage.');
+      const id=s.tabs[s.stage];const t=id?await chrome.tabs.get(id).catch(()=>null):null;
+      if(!t||!t.url?.startsWith(URLs[s.stage]))throw Error('The original AI tab is unavailable. Use Retry in new tab.');
+      await stopBridge(s);s.mode=['pick','watch'].includes(msg.mode)?msg.mode:'auto';s.requestId=crypto.randomUUID();s.started=Date.now();s.status='opening';s.error='';
+      log(s,s.mode==='pick'?'Manual message box selection requested.':s.mode==='watch'?'Manual send requested.':'Retrying in the same AI tab.');await save(s);
+      if(t.windowId)await chrome.windows.update(t.windowId,{focused:true});
+      await chrome.tabs.update(id,{active:true});await dispatch(s);break;
+    }
+    case 'capture':{
+      if(!['paused','running'].includes(s.status))throw Error('There is no reply to capture.');
+      const id=s.tabs[s.stage];if(!id)throw Error('AI tab missing.');
+      const result=await chrome.tabs.sendMessage(id,{kind:'capture'}).catch(()=>null);
+      if(!result?.ok)throw Error(result?.error||'AI tab not connected. Copy the reply manually.');
+      await stopBridge(s);await accept(s,result.text);break;
+    }
     case 'manual':if(!['paused','running','opening','review'].includes(s.status))throw Error('No stage to recover.');await stopBridge(s);await accept(s,msg.text);break;
     case 'focus':{const id=s.tabs[msg.stage||s.stage];if(id){const tab=await chrome.tabs.get(id).catch(()=>null);if(tab){await chrome.windows.update(tab.windowId,{focused:true});await chrome.tabs.update(id,{active:true});break;}}await chrome.tabs.create({url:URLs[msg.stage||s.stage],active:true});break;}
     case 'saveFile':if(!['done','paused'].includes(s.status))throw Error('Wait for the active stage.');s.files=C.validateFiles(s.files.map(f=>f.path===msg.path?{...f,content:msg.content}:f));log(s,'Saved '+msg.path);await save(s);break;
